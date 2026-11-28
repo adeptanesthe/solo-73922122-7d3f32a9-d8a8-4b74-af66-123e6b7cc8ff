@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}更正批次 #{{ batch.id }} · 封账对账台{% endblock %}
+{% block content %}
+
+<div class="pagehead">
+  <h1>更正批次 #{{ batch.id }}
+    {% if batch.status == 'applied' %}<span class="pill ok">已入账</span>
+    {% else %}<span class="pill bad">已拒绝 · 整批未入账</span>{% endif %}
+  </h1>
+  <p class="muted">{{ batch.created_at|stamp }}{% if batch.note %} · {{ batch.note }}{% endif %}</p>
+</div>
+
+{% if batch.status == 'rejected' %}
+<section class="card danger">
+  <h2>首笔超卖</h2>
+  <table class="kv">
+    <tr><th>成交号</th><td class="mono">{{ batch.first_oversell_trade_no }}</td></tr>
+    <tr><th>日期</th><td>{{ batch.first_oversell_date }}</td></tr>
+    <tr><th>需卖出</th><td>{{ batch.first_oversell_required|qty }} 股</td></tr>
+    <tr><th>当时持仓</th><td>{{ batch.first_oversell_available|qty }} 股</td></tr>
+  </table>
+  <p>{{ batch.reject_reason }}</p>
+  <p class="muted">该批次未修改任何流水，也未生成补记。</p>
+</section>
+{% endif %}
+
+<div class="grid two">
+  <section class="card">
+    <h2>本批更正项</h2>
+    <table class="data compact">
+      <thead><tr><th>成交号</th><th class="num">原股数</th><th class="num">新股数</th><th class="num">原单价</th><th class="num">新单价</th></tr></thead>
+      <tbody>
+        {% for i in items %}
+        <tr>
+          <td class="mono">{{ i.trade_no }}</td>
+          <td class="num {{ 'struck' if i.old_shares != i.new_shares }}">{{ i.old_shares|qty }}</td>
+          <td class="num">{{ i.new_shares|qty }}</td>
+          <td class="num {{ 'struck' if i.old_price_cents != i.new_price_cents }}">{{ i.old_price_cents|money }}</td>
+          <td class="num">{{ i.new_price_cents|money }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>补记汇总</h2>
+    {% if batch.status == 'applied' %}
+    <table class="kv">
+      <tr><th>补记合计</th><td class="{{ 'pos' if batch.total_supplement_cents > 0 else ('neg' if batch.total_supplement_cents < 0 else '') }}">{{ batch.total_supplement_cents|signed_money }}</td></tr>
+      <tr><th>提交时已封账日</th><td>{{ batch.closed_day_count }} 日</td></tr>
+      <tr><th>其中金额变化日</th><td>{{ changed_day_count }} 日</td></tr>
+      <tr><th>校验（逐日差额合计）</th><td>{{ net_delta_cents|signed_money }}</td></tr>
+    </table>
+    <p class="muted">补记额 = 更正后已封账日损益 − 更正前已封账日损益。零差额的日期也保留，便于证明当时已封范围。</p>
+    {% else %}
+    <p>拒绝的批次不产生补记（补记合计 {{ batch.total_supplement_cents|signed_money }}）。</p>
+    {% endif %}
+  </section>
+</div>
+
+{% if batch.status == 'applied' %}
+<section class="card">
+  <h2>已封账日补记明细</h2>
+  {% if lines %}
+  <table class="data">
+    <thead><tr><th>日期</th><th class="num">更正前损益</th><th class="num">更正后损益</th><th class="num">补记差额</th><th class="num">该日冻结额</th><th></th></tr></thead>
+    <tbody>
+      {% for l in lines %}
+      <tr>
+        <td>{{ l.day }}</td>
+        <td class="num">{{ l.before_pnl_cents|money }}</td>
+        <td class="num">{{ l.after_pnl_cents|money }}</td>
+        <td class="num {{ 'pos' if l.delta_cents > 0 else ('neg' if l.delta_cents < 0 else '') }}">{{ l.delta_cents|signed_money }}</td>
+        <td class="num muted">{{ l.frozen_pnl_cents|money if l.frozen_pnl_cents is not none else '—' }}</td>
+        <td><a href="{{ url_for('day_detail', day=l.day) }}">该日全部补记</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th colspan="3">合计</th><th class="num">{{ net_delta_cents|signed_money }}</th><th colspan="2"></th></tr>
+    </tfoot>
+  </table>
+  {% else %}
+  <p class="empty">提交时还没有已封账日，因此没有补记。</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<div class="grid two">
+  <section class="card">
+    <h2>受影响的卖出（更正前后）</h2>
+    {% if sale_diffs %}
+    <table class="data compact">
+      <thead><tr><th>成交号</th><th>日期</th><th class="num">更正前</th><th class="num">更正后</th><th class="num">差额</th></tr></thead>
+      <tbody>
+        {% for s in sale_diffs %}
+        <tr>
+          <td class="mono">{{ s.trade_no }}</td>
+          <td>{{ s.trade_date }}</td>
+          <td class="num">{{ s.before_pnl_cents|money if s.before_pnl_cents is not none else '—' }}</td>
+          <td class="num">{{ s.after_pnl_cents|money if s.after_pnl_cents is not none else '—' }}</td>
+          <td class="num {{ 'pos' if (s.delta_cents or 0) > 0 else ('neg' if (s.delta_cents or 0) < 0 else '') }}">{{ s.delta_cents|signed_money if s.delta_cents is not none else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">本批更正没有改变任何卖出的损益。</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>剩余买入批次（更正后）</h2>
+    {% if after_lots %}
+    <table class="data compact">
+      <thead><tr><th>买入成交号</th><th>日期</th><th class="num">剩余股数</th><th class="num">单价</th></tr></thead>
+      <tbody>
+        {% for lot in after_lots %}
+        <tr>
+          <td class="mono">{{ lot.trade_no }}</td>
+          <td>{{ lot.trade_date }}</td>
+          <td class="num">{{ lot.shares_left|qty }}</td>
+          <td class="num">{{ lot.price_cents|money }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="empty">无剩余持仓。</p>{% endif %}
+  </section>
+</div>
+
+<details class="card">
+  <summary>本批原始输入</summary>
+  <pre class="code">{{ batch.input_text }}</pre>
+</details>
+
+<p><a href="{{ url_for('index') }}">← 返回总览</a></p>
+{% endblock %}

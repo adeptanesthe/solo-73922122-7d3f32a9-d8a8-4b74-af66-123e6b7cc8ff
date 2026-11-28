@@ -1,0 +1,17 @@
+services:
+  recon:
+    build: .
+    image: fifo-recon:local
+    container_name: fifo-recon
+    ports:
+      - "127.0.0.1:${RECON_PORT:-8000}:8000"
+    environment:
+      LEDGER_DB: /data/ledger.sqlite3
+      LEDGER_SEED_DEMO: "1"
+      SECRET_KEY: ${RECON_SECRET_KEY:-offline-recon-dev-key}
+    volumes:
+      - ledger-data:/data
+    restart: unless-stopped
+
+volumes:
+  ledger-data:

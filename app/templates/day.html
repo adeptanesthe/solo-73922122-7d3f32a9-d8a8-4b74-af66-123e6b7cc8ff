@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ day }} 补记明细 · 封账对账台{% endblock %}
+{% block content %}
+
+<div class="pagehead">
+  <h1>{{ day }} <span class="pill closed">已封账</span></h1>
+  <p class="muted">首次冻结于 {{ closed.frozen_at|stamp }}</p>
+</div>
+
+<section class="stats">
+  <div class="stat"><span class="label">首次封账</span><strong>{{ closed.frozen_pnl_cents|money }}</strong></div>
+  <div class="stat"><span class="label">累计补记</span><strong class="{{ 'pos' if supplement_cents > 0 else ('neg' if supplement_cents < 0 else '') }}">{{ supplement_cents|signed_money }}</strong></div>
+  <div class="stat"><span class="label">封账+补记</span><strong>{{ reconciled_pnl_cents|money }}</strong></div>
+  <div class="stat"><span class="label">当前重算</span><strong>{{ current_pnl_cents|money }}</strong></div>
+  <div class="stat"><span class="label">待说明差额</span><strong class="{{ 'pos' if diff_cents > 0 else ('neg' if diff_cents < 0 else '') }}">{{ diff_cents|signed_money }}</strong></div>
+</section>
+
+<section class="card">
+  <h2>各次更正对该日的补记</h2>
+  {% if lines %}
+  <table class="data">
+    <thead><tr><th>批次</th><th>结果</th><th>时间</th><th class="num">更正前</th><th class="num">更正后</th><th class="num">补记</th><th>备注</th></tr></thead>
+    <tbody>
+      {% for l in lines %}
+      <tr>
+        <td><a href="{{ url_for('batch_detail', batch_id=l.batch_id) }}">#{{ l.batch_id }}</a></td>
+        <td><span class="pill ok">已入账</span></td>
+        <td class="muted">{{ l.batch_created_at|stamp }}</td>
+        <td class="num">{{ l.before_pnl_cents|money }}</td>
+        <td class="num">{{ l.after_pnl_cents|money }}</td>
+        <td class="num {{ 'pos' if l.delta_cents > 0 else ('neg' if l.delta_cents < 0 else '') }}">{{ l.delta_cents|signed_money }}</td>
+        <td>{{ l.batch_note or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th colspan="5">合计</th><th class="num">{{ supplement_cents|signed_money }}</th><th></th></tr>
+    </tfoot>
+  </table>
+  {% else %}
+  <p class="empty">该日封账后尚无更正批次。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>该日卖出（当前重算）</h2>
+  {% if sales %}
+  <table class="data compact">
+    <thead><tr><th>成交号</th><th class="num">卖出股数</th><th class="num">售价</th><th class="num">FIFO 成本</th><th class="num">损益</th></tr></thead>
+    <tbody>
+      {% for s in sales %}
+      <tr>
+        <td class="mono">{{ s.trade_no }}</td>
+        <td class="num">{{ s.shares|qty }}</td>
+        <td class="num">{{ s.price_cents|money }}</td>
+        <td class="num">{{ s.cost_cents|money }}</td>
+        <td class="num {{ 'pos' if s.pnl_cents > 0 else ('neg' if s.pnl_cents < 0 else '') }}">{{ s.pnl_cents|money }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">该日无卖出。</p>{% endif %}
+</section>
+
+<p><a href="{{ url_for('index') }}">← 返回总览</a></p>
+{% endblock %}

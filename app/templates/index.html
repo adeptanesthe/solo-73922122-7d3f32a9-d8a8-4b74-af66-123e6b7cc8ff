@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block title %}总览 · 封账对账台{% endblock %}
+{% block content %}
+
+<section class="stats">
+  <div class="stat">
+    <span class="label">流水笔数</span>
+    <strong>{{ trades|length }}</strong>
+  </div>
+  <div class="stat">
+    <span class="label">已封账日</span>
+    <strong>{{ closed_count }}</strong>
+  </div>
+  <div class="stat">
+    <span class="label">封账金额合计</span>
+    <strong>{{ frozen_total_cents|money }}</strong>
+    <span class="hint">首次封账，不改写</span>
+  </div>
+  <div class="stat">
+    <span class="label">累计补记</span>
+    <strong class="{{ 'pos' if supplement_total_cents > 0 else ('neg' if supplement_total_cents < 0 else '') }}">{{ supplement_total_cents|signed_money }}</strong>
+    <span class="hint">所有成功更正按日差额</span>
+  </div>
+  <div class="stat">
+    <span class="label">当前重算损益</span>
+    <strong>{{ current_total_cents|money }}</strong>
+    <span class="hint">按现行流水全量 FIFO</span>
+  </div>
+  <div class="stat">
+    <span class="label">已封账日核对差额</span>
+    <strong class="{{ 'pos' if (closed_current_total_cents - frozen_total_cents - supplement_total_cents) > 0 else ('neg' if (closed_current_total_cents - frozen_total_cents - supplement_total_cents) < 0 else '') }}">
+      {{ (closed_current_total_cents - frozen_total_cents - supplement_total_cents)|signed_money }}
+    </strong>
+    <span class="hint">已封日重算 − 封账 − 补记（未封日 {{ open_current_total_cents|money }}）</span>
+  </div>
+</section>
+
+{% if replay.oversell %}
+<section class="card danger">
+  <h2>流水存在超卖</h2>
+  <p>
+    首笔超卖 <strong>{{ replay.oversell.trade_no }}</strong>（{{ replay.oversell.trade_date }}）：
+    需卖出 {{ replay.oversell.required|qty }} 股，当时仅持有 {{ replay.oversell.available|qty }} 股。
+    损益重算已在该笔停止。
+  </p>
+</section>
+{% endif %}
+
+<div class="grid two">
+  <section class="card">
+    <h2>封账</h2>
+    <p class="muted">封账会冻结截止日（含）之前每个交易日首次算出的损益；之后更正只产生补记，不改冻结金额。</p>
+    <form method="post" action="{{ url_for('close_day') }}" class="stack">
+      <label>截止日期
+        <input type="date" name="cutoff_date" value="{{ suggested_cutoff }}" required>
+      </label>
+      <label>备注（可选）
+        <input type="text" name="note" placeholder="如：券商月结单已到">
+      </label>
+      <button type="submit">封账至该日</button>
+    </form>
+    {% if last_closed_day %}<p class="muted">最近封账日：{{ last_closed_day }}（继续封账只会新增更晚的交易日）</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>批量更正</h2>
+    <p class="muted">每行 <code>成交号,新股数,新单价(分)</code>，填 <code>-</code> 或留空表示该项不变。整批代入原流水重算；任一卖出超持仓则整批不入账。</p>
+    <form method="post" action="{{ url_for('submit_correction') }}" class="stack">
+      <textarea name="items" rows="8" placeholder="{{ demo_correction }}" required></textarea>
+      <label>备注（可选）
+        <input type="text" name="note" placeholder="如：券商更正单 C-1024">
+      </label>
+      <button type="submit">提交整批更正</button>
+    </form>
+    <p class="muted">演示：<code class="copy">{{ demo_correction }}</code> 可成功；
+      <code class="copy">{{ demo_rejection }}</code> 会触发超卖被拒。</p>
+  </section>
+</div>
+
+<section class="card">
+  <h2>逐日损益</h2>
+  {% if days %}
+  <table class="data">
+    <thead>
+      <tr>
+        <th>日期</th>
+        <th>状态</th>
+        <th class="num">当前重算</th>
+        <th class="num">首次封账</th>
+        <th class="num">累计补记</th>
+        <th class="num">封账+补记</th>
+        <th class="num">待说明差额</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in days %}
+      <tr class="{{ 'closed' if d.status == 'closed' else '' }}">
+        <td>{{ d.day }}</td>
+        <td>{% if d.status == 'closed' %}<span class="pill closed">已封账</span>{% else %}<span class="pill open">未封</span>{% endif %}</td>
+        <td class="num">{{ d.current_pnl_cents|money }}</td>
+        <td class="num">{{ d.frozen_pnl_cents|money if d.frozen_pnl_cents is not none else '—' }}</td>
+        <td class="num {{ 'pos' if d.supplement_cents > 0 else ('neg' if d.supplement_cents < 0 else '') }}">{{ d.supplement_cents|signed_money }}</td>
+        <td class="num">{{ d.reconciled_pnl_cents|money if d.reconciled_pnl_cents is not none else '—' }}</td>
+        <td class="num {{ 'pos' if (d.reconciled_diff_cents or 0) > 0 else ('neg' if (d.reconciled_diff_cents or 0) < 0 else '') }}">
+          {{ d.reconciled_diff_cents|signed_money if d.reconciled_diff_cents is not none else '—' }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">「待说明差额」应为 0：说明每一日的现行重算都已由首次封账加历次补记解释。</p>
+  {% else %}
+  <p class="empty">尚无流水，请到 <a href="{{ url_for('trades_view') }}">流水</a> 导入。</p>
+  {% endif %}
+</section>
+
+<div class="grid two">
+  <section class="card">
+    <h2>封账记录</h2>
+    {% if closings %}
+    <table class="data compact">
+      <thead><tr><th>#</th><th>截止日</th><th class="num">新增日</th><th class="num">冻结合计</th><th>时间</th><th>备注</th></tr></thead>
+      <tbody>
+        {% for c in closings %}
+        <tr>
+          <td>{{ c.id }}</td>
+          <td>{{ c.cutoff_date }}</td>
+          <td class="num">{{ c.day_count }}</td>
+          <td class="num">{{ c.frozen_total_cents|money }}</td>
+          <td class="muted">{{ c.created_at|stamp }}</td>
+          <td>{{ c.note or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="empty">尚未封账。</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>更正批次</h2>
+    {% if batches %}
+    <table class="data compact">
+      <thead><tr><th>#</th><th>结果</th><th class="num">项目</th><th class="num">补记合计</th><th>时间</th><th></th></tr></thead>
+      <tbody>
+        {% for b in batches %}
+        <tr>
+          <td>{{ b.id }}</td>
+          <td>
+            {% if b.status == 'applied' %}<span class="pill ok">已入账</span>
+            {% else %}<span class="pill bad">已拒绝</span>{% endif %}
+          </td>
+          <td class="num">{{ b.item_count }}</td>
+          <td class="num">{{ b.total_supplement_cents|signed_money }}</td>
+          <td class="muted">{{ b.created_at|stamp }}</td>
+          <td><a href="{{ url_for('batch_detail', batch_id=b.id) }}">回查</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="empty">尚未提交更正。</p>{% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>剩余买入批次（FIFO 队列）</h2>
+  {% if replay.open_lots %}
+  <table class="data compact">
+    <thead><tr><th>买入成交号</th><th>日期</th><th class="num">剩余股数</th><th class="num">单价</th><th class="num">成本</th></tr></thead>
+    <tbody>
+      {% for lot in replay.open_lots %}
+      <tr>
+        <td>{{ lot.trade_no }}</td>
+        <td>{{ lot.trade_date }}</td>
+        <td class="num">{{ lot.shares_left|qty }}</td>
+        <td class="num">{{ lot.price_cents|money }}</td>
+        <td class="num">{{ (lot.shares_left * lot.price_cents)|money }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">无剩余持仓。</p>{% endif %}
+</section>
+{% endblock %}

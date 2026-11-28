@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}流水 · 封账对账台{% endblock %}
+{% block content %}
+
+<div class="grid two">
+  <section class="card">
+    <h2>导入流水</h2>
+    <p class="muted">每行 <code>日期,成交号,方向,股数,单价(分)</code>。方向可为 BUY/SELL 或 买/卖。成交号必须唯一；导入后若出现超卖，整批回滚。</p>
+    <form method="post" action="{{ url_for('import_trades') }}" class="stack">
+      <textarea name="csv" rows="10" placeholder="2026-11-02,T20261102001,BUY,500,1234" required></textarea>
+      <button type="submit">导入</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>演示与重建</h2>
+    <p class="muted">演示流水从空仓开始，6 笔成交。重建会清空全部流水、封账与更正记录；已封账时禁止重建。</p>
+    <form method="post" action="{{ url_for('reset_trades') }}" class="stack">
+      <button type="submit" class="secondary" {% if closed_count %}disabled{% endif %}>重建演示流水</button>
+    </form>
+    {% if closed_count %}<p class="muted">已封账 {{ closed_count }} 日，重建按钮已锁定。</p>{% endif %}
+    <details>
+      <summary>查看演示数据</summary>
+      <pre class="code">{{ demo_csv }}</pre>
+    </details>
+    {% if last_closed_day %}
+    <p class="muted">最近封账日 {{ last_closed_day }}：日期不晚于该日的成交不能直接导入，请用更正。</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>成交清单</h2>
+  {% if trades %}
+  <table class="data">
+    <thead>
+      <tr>
+        <th>#</th><th>日期</th><th>成交号</th><th>方向</th>
+        <th class="num">股数</th><th class="num">单价</th><th class="num">金额</th>
+        <th class="num">原股数</th><th class="num">原单价</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for t in trades %}
+      <tr>
+        <td>{{ t.seq }}</td>
+        <td>{{ t.trade_date }}</td>
+        <td class="mono">{{ t.trade_no }}</td>
+        <td>{% if t.side == 'BUY' %}<span class="pill buy">买</span>{% else %}<span class="pill sell">卖</span>{% endif %}</td>
+        <td class="num">{{ t.shares|qty }}</td>
+        <td class="num">{{ t.price_cents|money }}</td>
+        <td class="num">{{ (t.shares * t.price_cents)|money }}</td>
+        <td class="num muted">{{ t.original_shares|qty }}</td>
+        <td class="num muted">{{ t.original_price_cents|money }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">账本为空。可导入上方数据，或在上方重建演示流水。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>卖出损益（按日、同日原顺序）</h2>
+  {% if replay.sales %}
+  <table class="data">
+    <thead>
+      <tr><th>#</th><th>日期</th><th>成交号</th><th class="num">卖出股数</th><th class="num">售价</th><th class="num">FIFO 成本</th><th class="num">损益</th><th>消耗批次</th></tr>
+    </thead>
+    <tbody>
+      {% for s in replay.sales %}
+      <tr>
+        <td>{{ s.seq }}</td>
+        <td>{{ s.trade_date }}</td>
+        <td class="mono">{{ s.trade_no }}</td>
+        <td class="num">{{ s.shares|qty }}</td>
+        <td class="num">{{ s.price_cents|money }}</td>
+        <td class="num">{{ s.cost_cents|money }}</td>
+        <td class="num {{ 'pos' if s.pnl_cents > 0 else ('neg' if s.pnl_cents < 0 else '') }}">{{ s.pnl_cents|money }}</td>
+        <td class="lots">
+          {% for lot in s.lots_used %}
+            <span class="lot">{{ lot.buy_trade_no }} × {{ lot.shares|qty }} @ {{ lot.price_cents|money }}</span>
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if replay.oversell %}
+  <p class="warn">重算止于首笔超卖 {{ replay.oversell.trade_no }}（{{ replay.oversell.trade_date }}）。</p>
+  {% endif %}
+  {% else %}
+  <p class="empty">暂无卖出成交。</p>
+  {% endif %}
+</section>
+{% endblock %}
