@@ -9,7 +9,7 @@ from flask import Flask, flash, jsonify, redirect, render_template, request, url
 
 from . import ledger, seed
 from .db import ensure_schema, get_db, init_app as init_db_app
-from .formats import money, qty, signed_money, stamp
+from .formats import fraction, money, qty, signed_money, stamp
 
 
 def create_app(test_config: dict | None = None) -> Flask:
@@ -31,6 +31,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.jinja_env.filters["signed_money"] = signed_money
     app.jinja_env.filters["qty"] = qty
     app.jinja_env.filters["stamp"] = stamp
+    app.jinja_env.filters["fraction"] = fraction
 
     _register_routes(app)
 
@@ -154,6 +155,35 @@ def _register_routes(app: Flask) -> None:
             flash(str(exc), "error")
             return redirect(url_for("index"))
         return render_template("day.html", **detail)
+
+    @app.get("/splits")
+    def splits_view():
+        db = get_db()
+        notices = ledger.list_splits(db)
+        return render_template(
+            "splits.html",
+            notices=notices,
+            latest=notices[0] if notices else None,
+        )
+
+    @app.post("/splits")
+    def register_split():
+        try:
+            notice_id = ledger.register_split(get_db(), request.form)
+        except ledger.LedgerError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("splits_view"))
+        flash(f"并股通知 #{notice_id} 已登记，应收按当前流水重算。", "success")
+        return redirect(url_for("split_detail", notice_id=notice_id))
+
+    @app.get("/splits/<int:notice_id>")
+    def split_detail(notice_id: int):
+        try:
+            detail = ledger.split_detail(get_db(), notice_id)
+        except ledger.LedgerError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("splits_view"))
+        return render_template("split_detail.html", **detail)
 
     @app.get("/healthz")
     def healthz():

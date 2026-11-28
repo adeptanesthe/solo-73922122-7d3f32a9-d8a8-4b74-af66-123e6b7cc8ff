@@ -16,6 +16,7 @@
     <nav>
       <a href="{{ url_for('index') }}" class="{% if request.endpoint == 'index' %}active{% endif %}">总览</a>
       <a href="{{ url_for('trades_view') }}" class="{% if request.endpoint == 'trades_view' %}active{% endif %}">流水</a>
+      <a href="{{ url_for('splits_view') }}" class="{% if request.endpoint in ('splits_view', 'split_detail') %}active{% endif %}">并股核对</a>
     </nav>
   </header>
 

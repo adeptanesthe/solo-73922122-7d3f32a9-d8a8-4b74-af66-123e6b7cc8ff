@@ -21,7 +21,7 @@ import re
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 
-from . import fifo
+from . import fifo, splits
 from .db import immediate
 
 SHARE_LIMIT = 10**9
@@ -579,6 +579,98 @@ def _json_sales(replay_result: fifo.Replay) -> str:
 
 def _json_lots(replay_result: fifo.Replay) -> str:
     return json.dumps(replay_result.open_lots, ensure_ascii=False)
+
+
+def _nonneg_int(
+    value: str, field: str, *, limit: int = 10**12, line: int | None = None
+) -> int:
+    raw = (value or "").strip()
+    where = f"第 {line} 行 " if line is not None else ""
+    if not UINT_RE.match(raw):
+        raise LedgerError(f"{where}{field}必须为不小于 0 的整数：{raw!r}")
+    number = int(raw)
+    if number > limit:
+        raise LedgerError(f"{where}{field}超出允许范围（最大 {limit}）")
+    return number
+
+
+def register_split(db, form: dict) -> int:
+    """Register one reverse-split notice plus the broker receipt.
+
+    Only the notice and the receipt are stored.  The receivable side is
+    recomputed from the live FIFO book on every read, so corrections dated
+    before the effective date are reflected without rewriting the receipt.
+    """
+    effective_date = _clean_date(form.get("effective_date", ""), "生效日")
+    ratio_raw = (form.get("ratio_old", "") or "").strip()
+    if not UINT_RE.match(ratio_raw):
+        raise LedgerError(f"并股比例必须为正整数：{ratio_raw!r}")
+    ratio_old = int(ratio_raw)
+    if ratio_old < 2:
+        raise LedgerError("并股比例必须大于 1（几股并一股）")
+    if ratio_old > SHARE_LIMIT:
+        raise LedgerError(f"并股比例超出允许范围（最大 {SHARE_LIMIT}）")
+    compensation = _nonneg_int(
+        form.get("compensation_price_cents", ""),
+        "补偿价(分/新股)",
+        limit=PRICE_LIMIT,
+    )
+    receipt_shares = _nonneg_int(
+        form.get("receipt_shares", ""), "实收股数", limit=SHARE_LIMIT
+    )
+    receipt_cash = _nonneg_int(
+        form.get("receipt_cash_cents", ""), "实收现金(分)", limit=NOTIONAL_LIMIT
+    )
+    note = (form.get("note", "") or "").strip()
+    if len(note) > 200:
+        raise LedgerError("备注超过 200 个字符")
+
+    with immediate(db):
+        cursor = db.execute(
+            "INSERT INTO split_notices (effective_date, ratio_old, "
+            "compensation_price_cents, receipt_shares, receipt_cash_cents, "
+            "note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                effective_date,
+                ratio_old,
+                compensation,
+                receipt_shares,
+                receipt_cash,
+                note,
+                _now(),
+            ),
+        )
+        notice_id = cursor.lastrowid
+    return notice_id
+
+
+def _split_view(db, notice: dict) -> dict:
+    projection = splits.project(
+        load_trades(db),
+        notice["effective_date"],
+        notice["ratio_old"],
+        notice["compensation_price_cents"],
+    )
+    return {
+        "notice": notice,
+        "projection": projection,
+        "diff_shares": notice["receipt_shares"] - projection.whole_new_shares,
+        "diff_cash_cents": notice["receipt_cash_cents"] - projection.expected_cash_cents,
+    }
+
+
+def list_splits(db) -> list[dict]:
+    rows = db.execute("SELECT * FROM split_notices ORDER BY id DESC").fetchall()
+    return [_split_view(db, dict(row)) for row in rows]
+
+
+def split_detail(db, notice_id: int) -> dict:
+    row = db.execute(
+        "SELECT * FROM split_notices WHERE id = ?", (notice_id,)
+    ).fetchone()
+    if row is None:
+        raise LedgerError("并股通知不存在")
+    return _split_view(db, dict(row))
 
 
 def dashboard_state(db) -> dict:

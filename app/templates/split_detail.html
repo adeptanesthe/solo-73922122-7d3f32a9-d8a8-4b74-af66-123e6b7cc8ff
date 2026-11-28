@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}并股通知 #{{ notice.id }} · 封账对账台{% endblock %}
+{% block content %}
+{% set p = projection %}
+
+<div class="pagehead">
+  <h1>并股通知 #{{ notice.id }}
+    {% if diff_shares == 0 and diff_cash_cents == 0 %}<span class="pill ok">股数/现金均相符</span>
+    {% else %}<span class="pill bad">存在差额</span>{% endif %}
+  </h1>
+  <p class="muted">登记于 {{ notice.created_at|stamp }}{% if notice.note %} · {{ notice.note }}{% endif %}</p>
+</div>
+
+<section class="stats">
+  <div class="stat">
+    <span class="label">应收新股（整股）</span>
+    <strong>{{ p.whole_new_shares|qty }}</strong>
+    <span class="hint">{{ p.old_shares|qty }} 旧股 ÷ {{ p.ratio_old }}</span>
+  </div>
+  <div class="stat">
+    <span class="label">实收新股（回单）</span>
+    <strong>{{ notice.receipt_shares|qty }}</strong>
+    <span class="hint">登记值，不随更正改变</span>
+  </div>
+  <div class="stat">
+    <span class="label">股数差额</span>
+    <strong class="{{ 'pos' if diff_shares > 0 else ('neg' if diff_shares < 0 else '') }}">{{ diff_shares|qty }}</strong>
+    <span class="hint">实收 − 应收</span>
+  </div>
+  <div class="stat">
+    <span class="label">应收现金（零碎股）</span>
+    <strong>{{ p.expected_cash_cents|money }}</strong>
+    <span class="hint">{{ p.remainder_old_shares|qty }} 旧股 × {{ p.compensation_price_cents|money }} ÷ {{ p.ratio_old }}，四舍五入到分</span>
+  </div>
+  <div class="stat">
+    <span class="label">实收现金（回单）</span>
+    <strong>{{ notice.receipt_cash_cents|money }}</strong>
+    <span class="hint">登记值，不随更正改变</span>
+  </div>
+  <div class="stat">
+    <span class="label">现金差额</span>
+    <strong class="{{ 'pos' if diff_cash_cents > 0 else ('neg' if diff_cash_cents < 0 else '') }}">{{ diff_cash_cents|signed_money if diff_cash_cents else diff_cash_cents|money }}</strong>
+    <span class="hint">实收 − 应收</span>
+  </div>
+</section>
+
+{% if p.oversell %}
+<section class="card danger">
+  <h2>生效日前流水存在超卖</h2>
+  <p>
+    首笔超卖 <strong>{{ p.oversell.trade_no }}</strong>（{{ p.oversell.trade_date }}）：
+    需卖出 {{ p.oversell.required|qty }} 股，当时仅持有 {{ p.oversell.available|qty }} 股。
+    持仓无法确定，下列应收仅供排查，不是有效核对结果。
+  </p>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>通知条款</h2>
+  <table class="kv">
+    <tr><th>生效日</th><td>{{ notice.effective_date }}（只取成交日期早于该日的流水）</td></tr>
+    <tr><th>并股比例</th><td>{{ notice.ratio_old }} 股旧股 → 1 股新股</td></tr>
+    <tr><th>零碎股补偿价</th><td>{{ notice.compensation_price_cents|money }} / 每股新股</td></tr>
+    <tr><th>现金计算</th><td>{{ p.remainder_old_shares|qty }} × {{ p.compensation_price_cents|money }} ÷ {{ notice.ratio_old }}
+      = {{ (p.remainder_old_shares * notice.compensation_price_cents)|money }} ÷ {{ notice.ratio_old }}
+      = {{ p.expected_cash_numerator|fraction(notice.ratio_old) }} 分 → 四舍五入 {{ p.expected_cash_cents|money }}</td></tr>
+  </table>
+</section>
+
+<section class="card">
+  <h2>生效日前剩余买入批次（现行 FIFO）</h2>
+  {% if p.lots %}
+  <table class="data compact">
+    <thead><tr><th>买入成交号</th><th>日期</th><th class="num">剩余旧股</th><th class="num">单价</th><th class="num">成本</th></tr></thead>
+    <tbody>
+      {% for lot in p.lots %}
+      <tr>
+        <td class="mono">{{ lot.trade_no }}</td>
+        <td>{{ lot.trade_date }}</td>
+        <td class="num">{{ lot.shares_left|qty }}</td>
+        <td class="num">{{ lot.price_cents|money }}</td>
+        <td class="num">{{ (lot.shares_left * lot.price_cents)|money }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th colspan="2">合计</th><th class="num">{{ p.old_shares|qty }}</th><th></th><th class="num">{{ p.total_old_cost_cents|money }}</th></tr>
+    </tfoot>
+  </table>
+  <p class="muted">旧股 {{ p.old_shares|qty }} ÷ {{ p.ratio_old }} = {{ p.whole_new_shares|qty }} 整股，余 {{ p.remainder_old_shares|qty }} 旧股折现。</p>
+  {% else %}
+  <p class="empty">生效日前没有剩余持仓，应收为 0。</p>
+  {% endif %}
+</section>
+
+<div class="grid two">
+  <section class="card">
+    <h2>从最新批次往前划出的余股</h2>
+    {% if p.carved %}
+    <table class="data compact">
+      <thead><tr><th>买入成交号</th><th>日期</th><th class="num">划出旧股</th><th class="num">单价</th><th class="num">对应成本</th></tr></thead>
+      <tbody>
+        {% for c in p.carved %}
+        <tr>
+          <td class="mono">{{ c.trade_no }}</td>
+          <td>{{ c.trade_date }}</td>
+          <td class="num">{{ c.shares|qty }}</td>
+          <td class="num">{{ c.price_cents|money }}</td>
+          <td class="num">{{ c.cost_cents|money }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><th colspan="2">合计</th><th class="num">{{ p.remainder_old_shares|qty }}</th><th></th><th class="num">{{ p.carved_cost_cents|money }}</th></tr>
+      </tfoot>
+    </table>
+    {% else %}
+    <p class="empty">旧股刚好整除，没有余股划出。</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>归入整股的总成本</h2>
+    <table class="kv">
+      <tr><th>旧股总成本</th><td>{{ p.total_old_cost_cents|money }}</td></tr>
+      <tr><th>减：划出余股成本</th><td>{{ p.carved_cost_cents|money }}</td></tr>
+      <tr><th>归入 {{ p.whole_new_shares|qty }} 股新股的成本</th><td><strong>{{ p.whole_cost_cents|money }}</strong></td></tr>
+      {% if p.whole_new_shares %}
+      <tr><th>每股新股成本（参考）</th><td>{{ (p.whole_cost_cents // p.whole_new_shares)|money }} 起（余 {{ p.whole_cost_cents % p.whole_new_shares }} 分分摊）</td></tr>
+      {% endif %}
+    </table>
+    <p class="muted">成本按「旧股总成本 − 划出余股成本」倒挤，划出的余股全部用于折现。</p>
+  </section>
+</div>
+
+<section class="card">
+  <h2>到账核对</h2>
+  <table class="kv">
+    <tr><th>股数：应收 / 实收</th><td>{{ p.whole_new_shares|qty }} / {{ notice.receipt_shares|qty }}</td></tr>
+    <tr><th>股数差额（实收 − 应收）</th><td class="{{ 'pos' if diff_shares > 0 else ('neg' if diff_shares < 0 else '') }}">{{ diff_shares|qty }}</td></tr>
+    <tr><th>现金：应收 / 实收</th><td>{{ p.expected_cash_cents|money }} / {{ notice.receipt_cash_cents|money }}</td></tr>
+    <tr><th>现金差额（实收 − 应收）</th><td class="{{ 'pos' if diff_cash_cents > 0 else ('neg' if diff_cash_cents < 0 else '') }}">{{ diff_cash_cents|signed_money if diff_cash_cents else diff_cash_cents|money }}</td></tr>
+  </table>
+  {% if diff_shares == 0 and diff_cash_cents == 0 %}
+  <p class="muted">差额为 0：券商回单与现行流水算出的应收一致。</p>
+  {% else %}
+  <p class="warn">存在差额。若生效日前的成交刚做过更正，请确认回单对应的流水版本；应收会随更正变化，回单保留登记值。</p>
+  {% endif %}
+</section>
+
+<p><a href="{{ url_for('splits_view') }}">← 返回并股核对</a></p>
+{% endblock %}

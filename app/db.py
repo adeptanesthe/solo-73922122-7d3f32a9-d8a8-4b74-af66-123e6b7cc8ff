@@ -91,6 +91,20 @@ CREATE TABLE IF NOT EXISTS supplement_lines (
 
 CREATE INDEX IF NOT EXISTS idx_supplement_lines_batch ON supplement_lines (batch_id);
 CREATE INDEX IF NOT EXISTS idx_supplement_lines_day ON supplement_lines (day);
+
+-- One row per reverse-split notice plus the broker receipt registered with it.
+-- The receivable side is never stored: it is recomputed from current trades
+-- every time, so a later correction before the effective date shows up.
+CREATE TABLE IF NOT EXISTS split_notices (
+    id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+    effective_date           TEXT    NOT NULL,
+    ratio_old                INTEGER NOT NULL CHECK (ratio_old > 0),
+    compensation_price_cents INTEGER NOT NULL CHECK (compensation_price_cents >= 0),
+    receipt_shares           INTEGER NOT NULL CHECK (receipt_shares >= 0),
+    receipt_cash_cents       INTEGER NOT NULL CHECK (receipt_cash_cents >= 0),
+    note                     TEXT    NOT NULL DEFAULT '',
+    created_at               TEXT    NOT NULL
+);
 """
 
 

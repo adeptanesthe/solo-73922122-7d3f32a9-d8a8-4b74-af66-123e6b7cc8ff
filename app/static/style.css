@@ -110,6 +110,7 @@ h2 { font-size: 15px; margin: 0 0 12px; }
 .warn { color: var(--warn); }
 
 .stack { display: grid; gap: 10px; }
+.formgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
 input, textarea, button {
   font: inherit;
